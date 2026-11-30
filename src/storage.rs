@@ -2,57 +2,219 @@
 //storage set needs Duration
 //and is stored as Instant
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::fs;
+use std::io::{self, ErrorKind};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-struct Entry {
-    value: String,
-    expire_at: Option<Instant>,
+pub struct Entry {
+    pub value: String,
+    pub expire_at: Option<Instant>,
 }
 
-pub struct Storage {
-    data: HashMap<String, Entry>,
-}
-
-impl Storage {
-    pub fn new() -> Self {
-        Self {
-            data: HashMap::new(),
+impl Entry {
+    fn is_expired(&self) -> bool {
+        match self.expire_at {
+            Some(expire_at) => expire_at <= Instant::now(),
+            None => false,
         }
     }
-    pub fn set(&mut self, k: String, v: String, d: Option<Duration>) {
+}
+
+pub trait Persist {
+    fn load(&mut self) -> io::Result<HashMap<String, Entry>>;
+    fn save(&mut self, data: &HashMap<String, Entry>) -> io::Result<()>;
+}
+
+pub struct NoPersist;
+
+impl Persist for NoPersist {
+    fn load(&mut self) -> io::Result<HashMap<String, Entry>> {
+        Ok(HashMap::new())
+    }
+
+    fn save(&mut self, _data: &HashMap<String, Entry>) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+pub struct FilePersist {
+    path: String,
+}
+
+impl FilePersist {
+    pub fn new(path: &str) -> Self {
+        FilePersist {
+            path: path.to_string(),
+        }
+    }
+}
+
+impl Persist for FilePersist {
+    fn load(&mut self) -> io::Result<HashMap<String, Entry>> {
+        let mut data = HashMap::new();
+
+        let contents = match fs::read_to_string(&self.path) {
+            Ok(contents) => contents,
+            Err(error) => {
+                if error.kind() == ErrorKind::NotFound {
+                    return Ok(data);
+                } else {
+                    return Err(error);
+                }
+            }
+        };
+
+        for line in contents.lines() {
+            if line.is_empty() {
+                continue;
+            }
+
+            let parts: Vec<&str> = line.split(' ').collect();
+            if parts.len() != 3 {
+                return Err(bad_line_error(line));
+            }
+            let key = parts[0].to_string();
+            let value = parts[1].to_string();
+            let expiry = parts[2];
+
+            let expire_at = if expiry == "-" {
+                None
+            } else {
+                let unix_millis = match expiry.parse::<u64>() {
+                    Ok(number) => number,
+                    Err(_) => return Err(bad_line_error(line)),
+                };
+                match unix_millis_to_instant(unix_millis) {
+                    Some(instant) => Some(instant),
+                    None => continue,
+                }
+            };
+
+            data.insert(key, Entry { value, expire_at });
+        }
+
+        Ok(data)
+    }
+
+    fn save(&mut self, data: &HashMap<String, Entry>) -> io::Result<()> {
+        let mut contents = String::new();
+
+        for (key, entry) in data {
+            if entry.is_expired() {
+                continue;
+            }
+            let expiry = match entry.expire_at {
+                Some(instant) => instant_to_unix_millis(instant).to_string(),
+                None => String::from("-"),
+            };
+            contents.push_str(&format!("{key} {} {expiry}\n", entry.value));
+        }
+
+        let temp_path = format!("{}.tmp", self.path);
+        fs::write(&temp_path, contents)?;
+        fs::rename(&temp_path, &self.path)?;
+        Ok(())
+    }
+}
+
+fn bad_line_error(line: &str) -> io::Error {
+    io::Error::new(ErrorKind::InvalidData, format!("bad line in data file: '{line}'"))
+}
+
+fn current_unix_millis() -> u64 {
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(duration) => duration.as_millis() as u64,
+        Err(_) => 0,
+    }
+}
+
+fn instant_to_unix_millis(instant: Instant) -> u64 {
+    let time_left = instant.saturating_duration_since(Instant::now());
+    current_unix_millis() + time_left.as_millis() as u64
+}
+
+fn unix_millis_to_instant(unix_millis: u64) -> Option<Instant> {
+    let now = current_unix_millis();
+    if unix_millis <= now {
+        return None;
+    }
+    let time_left = Duration::from_millis(unix_millis - now);
+    Some(Instant::now() + time_left)
+}
+
+pub struct Storage<P: Persist = NoPersist> {
+    data: HashMap<String, Entry>,
+    persist: P,
+}
+
+impl Storage<NoPersist> {
+    pub fn new() -> Self {
+        Storage {
+            data: HashMap::new(),
+            persist: NoPersist,
+        }
+    }
+}
+
+impl Default for Storage<NoPersist> {
+    fn default() -> Self {
+        Storage::new()
+    }
+}
+
+impl Storage<FilePersist> {
+    pub fn open(path: &str) -> io::Result<Self> {
+        let persist = FilePersist::new(path);
+        Storage::with_persist(persist)
+    }
+}
+
+impl<P: Persist> Storage<P> {
+    pub fn with_persist(mut persist: P) -> io::Result<Self> {
+        let data = persist.load()?;
+        Ok(Storage { data, persist })
+    }
+
+    pub fn set(&mut self, k: String, v: String, d: Option<Duration>) -> io::Result<()> {
+        let mut expire_at = None;
+        if let Some(duration) = d {
+            expire_at = Some(Instant::now() + duration);
+        }
         let entry = Entry {
             value: v,
-            expire_at: match d {
-                None => None,
-                Some(duration) => Some(Instant::now() + duration),
-            },
+            expire_at,
         };
         self.data.insert(k, entry);
+        self.persist.save(&self.data)
     }
+
     //lazy expiraton
     pub fn get(&mut self, k: &str) -> Option<String> {
-        let expired = match self.data.get(k) {
-            None => false,
-            Some(entry) => match entry.expire_at {
-                //should instant == instant::now() count as expiration??
-                Some(instant) if instant < Instant::now() => true,
-                _ => false,
-            },
-        };
+        self.remove_if_expired(k);
+        if let Some(entry) = self.data.get(k) {
+            return Some(entry.value.clone());
+        }
+        None
+    }
+
+    pub fn del(&mut self, k: &str) -> io::Result<bool> {
+        self.remove_if_expired(k);
+        if !self.data.contains_key(k) {
+            return Ok(false);
+        }
+        self.data.remove(k);
+        self.persist.save(&self.data)?;
+        Ok(true)
+    }
+
+    fn remove_if_expired(&mut self, k: &str) {
+        let mut expired = false;
+        if let Some(entry) = self.data.get(k) {
+            expired = entry.is_expired();
+        }
         if expired {
             self.data.remove(k);
         }
-        match self.data.get(k) {
-            None => None,
-            Some(entry) => Some(entry.value.clone()),
-        }
-    }
-    pub fn del(&mut self, k: &str) -> bool {
-        let exist = self.get(k).is_some(); // 用 Storage::get，会先清理过期的 key
-        if exist {
-            self.data.remove(k);
-        }
-        exist
     }
 }
 
@@ -66,35 +228,33 @@ mod tests {
         let mut store = Storage::new();
         assert_eq!(store.get("name"), None);
 
-        store.set("name".to_string(), "CS199".to_string(), None);
+        store.set("name".to_string(), "CS199".to_string(), None).unwrap();
         assert_eq!(store.get("name"), Some("CS199".to_string()));
     }
 
     #[test]
     fn test_overwrite_key() {
         let mut store = Storage::new();
-        store.set("k".to_string(), "v1".to_string(), None);
-        store.set("k".to_string(), "v2".to_string(), None);
+        store.set("k".to_string(), "v1".to_string(), None).unwrap();
+        store.set("k".to_string(), "v2".to_string(), None).unwrap();
         assert_eq!(store.get("k"), Some("v2".to_string()));
     }
 
     #[test]
     fn test_del() {
         let mut store = Storage::new();
-        store.set("k".to_string(), "v1".to_string(), None);
-        assert!(store.del("k"));
+        store.set("k".to_string(), "v1".to_string(), None).unwrap();
+        assert!(store.del("k").unwrap());
         assert_eq!(store.get("k"), None);
-        assert!(!store.del("k"));
+        assert!(!store.del("k").unwrap());
     }
 
     #[test]
     fn test_expiration() {
         let mut store = Storage::new();
-        store.set(
-            "temp".to_string(),
-            "data".to_string(),
-            Some(Duration::from_millis(50)),
-        );
+        store
+            .set("temp".to_string(), "data".to_string(), Some(Duration::from_millis(50)))
+            .unwrap();
         assert_eq!(store.get("temp"), Some("data".to_string()));
         thread::sleep(Duration::from_millis(70));
         assert_eq!(store.get("temp"), None);
@@ -103,12 +263,10 @@ mod tests {
     #[test]
     fn test_overwrite_clears_expiration() {
         let mut store = Storage::new();
-        store.set(
-            "k".to_string(),
-            "v1".to_string(),
-            Some(Duration::from_millis(50)),
-        );
-        store.set("k".to_string(), "v2".to_string(), None);
+        store
+            .set("k".to_string(), "v1".to_string(), Some(Duration::from_millis(50)))
+            .unwrap();
+        store.set("k".to_string(), "v2".to_string(), None).unwrap();
 
         thread::sleep(Duration::from_millis(70));
         assert_eq!(store.get("k"), Some("v2".to_string()));
