@@ -1,31 +1,54 @@
-use mini_redis::executor::handle_line;
+use mini_redis::server::run;
 use mini_redis::storage::Storage;
-use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
-use std::thread;
+
+const USAGE: &str = "usage: server [--addr HOST:PORT] [--file PATH]";
 
 fn main() {
-    let listener = TcpListener::bind("127.0.0.1:6379").unwrap();
-    println!("Listening on 127.0.0.1:6379");
+    let args: Vec<String> = std::env::args().collect();
+    let mut address = String::from("127.0.0.1:6379");
+    let mut file_path: Option<String> = None;
 
-    let storage = Arc::new(Mutex::new(Storage::new()));
+    let mut i = 1;
+    while i < args.len() {
+        if args[i] == "--addr" && i + 1 < args.len() {
+            address = args[i + 1].clone();
+            i += 2;
+        } else if args[i] == "--file" && i + 1 < args.len() {
+            file_path = Some(args[i + 1].clone());
+            i += 2;
+        } else {
+            println!("{USAGE}");
+            return;
+        }
+    }
 
-    for stream in listener.incoming() {
-        let mut stream = stream.unwrap();
+    let listener = match TcpListener::bind(&address) {
+        Ok(listener) => listener,
+        Err(error) => {
+            eprintln!("could not listen on {address}: {error}");
+            return;
+        }
+    };
+    println!("Listening on {address}");
 
-        let storage = Arc::clone(&storage);
-        thread::spawn(move || {
-            println!("connecting");
-            let reader = BufReader::new(stream.try_clone().unwrap());
-            for line in reader.lines() {
-                let line = line.unwrap();
-                println!("receive: {line}");
-
-                let reply = handle_line(&line, &mut storage.lock().unwrap());
-                writeln!(stream, "{reply}").unwrap();
-            }
-            println!("disconnect");
-        });
+    match file_path {
+        None => {
+            println!("Storage: memory only");
+            let storage = Storage::new();
+            run(listener, Arc::new(Mutex::new(storage)));
+        }
+        Some(path) => {
+            let storage = match Storage::open(&path) {
+                Ok(storage) => storage,
+                Err(error) => {
+                    eprintln!("could not load {path}: {error}");
+                    return;
+                }
+            };
+            println!("Storage: file {path}");
+            run(listener, Arc::new(Mutex::new(storage)));
+        }
     }
 }
