@@ -1,34 +1,38 @@
 use crate::command::{Command, parse_command};
-use crate::storage::Storage;
+use crate::storage::{Persist, Storage};
 use std::time::Duration;
 
 //the input here is ParseCommand's output
 //alt storage accordingly
 //output string for users
-pub fn execute(cmd: Command, storage: &mut Storage) -> String {
+pub fn execute<P: Persist>(cmd: Command, storage: &mut Storage<P>) -> String {
     match cmd {
         Command::Set { key, value, ex } => {
-            storage.set(key, value, ex.map(Duration::from_secs));
-            "OK".to_string()
+            let result = storage.set(key, value, ex.map(Duration::from_secs));
+            match result {
+                Ok(()) => "OK".to_string(),
+                Err(e) => format!("(error) failed to save: {e}"),
+            }
         }
         Command::Get { key } => match storage.get(&key) {
             Some(value) => value,
             None => "(nil)".to_string(),
         },
         Command::Del { key } => {
-            if storage.del(&key) {
-                "1".to_string()
-            } else {
-                "0".to_string()
+            let result = storage.del(&key);
+            match result {
+                Ok(true) => "1".to_string(),
+                Ok(false) => "0".to_string(),
+                Err(e) => format!("(error) failed to save: {e}"),
             }
         }
     }
 }
 
-pub fn handle_line(input: &str, storage: &mut Storage) -> String {
+pub fn handle_line<P: Persist>(input: &str, storage: &mut Storage<P>) -> String {
     match parse_command(input.trim()) {
         Ok(cmd) => execute(cmd, storage),
-        Err(e) => format!("(error){e}"),
+        Err(e) => format!("(error) {e}"),
     }
 }
 
