@@ -118,7 +118,10 @@ impl Persist for FilePersist {
 }
 
 fn bad_line_error(line: &str) -> io::Error {
-    io::Error::new(ErrorKind::InvalidData, format!("bad line in data file: '{line}'"))
+    io::Error::new(
+        ErrorKind::InvalidData,
+        format!("bad line in data file: '{line}'"),
+    )
 }
 
 fn current_unix_millis() -> u64 {
@@ -228,7 +231,9 @@ mod tests {
         let mut store = Storage::new();
         assert_eq!(store.get("name"), None);
 
-        store.set("name".to_string(), "CS199".to_string(), None).unwrap();
+        store
+            .set("name".to_string(), "CS199".to_string(), None)
+            .unwrap();
         assert_eq!(store.get("name"), Some("CS199".to_string()));
     }
 
@@ -253,7 +258,11 @@ mod tests {
     fn test_expiration() {
         let mut store = Storage::new();
         store
-            .set("temp".to_string(), "data".to_string(), Some(Duration::from_millis(50)))
+            .set(
+                "temp".to_string(),
+                "data".to_string(),
+                Some(Duration::from_millis(50)),
+            )
             .unwrap();
         assert_eq!(store.get("temp"), Some("data".to_string()));
         thread::sleep(Duration::from_millis(70));
@@ -264,11 +273,98 @@ mod tests {
     fn test_overwrite_clears_expiration() {
         let mut store = Storage::new();
         store
-            .set("k".to_string(), "v1".to_string(), Some(Duration::from_millis(50)))
+            .set(
+                "k".to_string(),
+                "v1".to_string(),
+                Some(Duration::from_millis(50)),
+            )
             .unwrap();
         store.set("k".to_string(), "v2".to_string(), None).unwrap();
 
         thread::sleep(Duration::from_millis(70));
         assert_eq!(store.get("k"), Some("v2".to_string()));
+    }
+
+    // new
+
+    fn temp_file_path(name: &str) -> String {
+        let path = std::env::temp_dir().join(format!(
+            "mini_redis_storage_{}_{}.db",
+            std::process::id(),
+            name
+        ));
+        path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn test_file_persist_save_and_reload() {
+        let path = temp_file_path("save_reload");
+        let _ = fs::remove_file(&path);
+
+        {
+            let mut store = Storage::open(&path).unwrap();
+            store.set("a".to_string(), "1".to_string(), None).unwrap();
+            store.set("b".to_string(), "2".to_string(), None).unwrap();
+            assert!(store.del("a").unwrap());
+        }
+
+        let mut reloaded = Storage::open(&path).unwrap();
+        assert_eq!(reloaded.get("a"), None);
+        assert_eq!(reloaded.get("b"), Some("2".to_string()));
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn test_file_persist_expiration() {
+        let path = temp_file_path("expiration");
+        let _ = fs::remove_file(&path);
+
+        {
+            let mut store = Storage::open(&path).unwrap();
+            store
+                .set(
+                    "short".to_string(),
+                    "bye".to_string(),
+                    Some(Duration::from_millis(50)),
+                )
+                .unwrap();
+            store
+                .set(
+                    "long".to_string(),
+                    "stay".to_string(),
+                    Some(Duration::from_secs(10)),
+                )
+                .unwrap();
+        }
+
+        thread::sleep(Duration::from_millis(80));
+
+        let mut reloaded = Storage::open(&path).unwrap();
+        assert_eq!(reloaded.get("short"), None);
+        assert_eq!(reloaded.get("long"), Some("stay".to_string()));
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn test_file_persist_missing_file_starts_empty() {
+        let path = temp_file_path("missing");
+        let _ = fs::remove_file(&path);
+
+        let mut store = Storage::open(&path).unwrap();
+        assert_eq!(store.get("anything"), None);
+    }
+
+    #[test]
+    fn test_file_persist_corrupted_file_returns_error() {
+        let path = temp_file_path("corrupted");
+        fs::write(&path, "broken line\n").unwrap();
+
+        let result = Storage::open(&path);
+        assert!(result.is_err());
+        assert_eq!(result.err().unwrap().kind(), ErrorKind::InvalidData);
+
+        let _ = fs::remove_file(&path);
     }
 }

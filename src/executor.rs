@@ -36,14 +36,28 @@ pub fn handle_line<P: Persist>(input: &str, storage: &mut Storage<P>) -> String 
     }
 }
 
-/*
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::Entry;
+    use std::collections::HashMap;
+    use std::io;
     use std::thread;
     use std::time::Duration;
 
-    // ---------- 正常流程 ----------
+    struct FailingPersist;
+
+    impl Persist for FailingPersist {
+        fn load(&mut self) -> io::Result<HashMap<String, Entry>> {
+            Ok(HashMap::new())
+        }
+
+        fn save(&mut self, _data: &HashMap<String, Entry>) -> io::Result<()> {
+            Err(io::Error::new(io::ErrorKind::PermissionDenied, "disk full"))
+        }
+    }
+
+    //test
 
     #[test]
     fn overwrite_value() {
@@ -93,7 +107,7 @@ mod tests {
         assert_eq!(handle_line("GET k\n", &mut s), "v");
     }
 
-    // ---------- 过期 ----------
+    // for expiration
 
     #[test]
     fn set_with_ex_returns_ok_and_readable() {
@@ -127,7 +141,14 @@ mod tests {
         assert_eq!(handle_line("GET k", &mut s), "v2");
     }
 
-    // ---------- 错误处理 ----------
+    // error
+
+    #[test]
+    fn empty_command() {
+        let mut s = Storage::new();
+        assert_eq!(handle_line("", &mut s), "(error) empty command");
+        assert_eq!(handle_line("   \n", &mut s), "(error) empty command");
+    }
 
     #[test]
     fn unknown_command() {
@@ -172,8 +193,17 @@ mod tests {
     fn error_does_not_change_storage() {
         let mut s = Storage::new();
         handle_line("SET k v", &mut s);
-        handle_line("SET k v2 EX 0", &mut s); // 无效，不应覆盖
+        handle_line("SET k v2 EX 0", &mut s);
         assert_eq!(handle_line("GET k", &mut s), "v");
     }
+
+    #[test]
+    fn persist_save_failure_returns_error() {
+        let mut s = Storage::with_persist(FailingPersist).unwrap();
+        let set_reply = handle_line("SET k v", &mut s);
+        assert!(set_reply.starts_with("(error) failed to save:"));
+
+        let del_reply = handle_line("DEL k", &mut s);
+        assert!(del_reply.starts_with("(error) failed to save: "));
+    }
 }
-*/
