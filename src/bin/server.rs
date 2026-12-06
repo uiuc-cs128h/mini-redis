@@ -1,3 +1,5 @@
+//parses command-line options; opens the storage; starts accepting clients
+
 use mini_redis::server::run;
 use mini_redis::storage::Storage;
 use std::net::TcpListener;
@@ -10,6 +12,7 @@ fn main() {
     let mut address = String::from("127.0.0.1:6379");
     let mut file_path: Option<String> = None;
 
+    // each option is a flag followed by its value, so step two at a time
     let mut i = 1;
     while i < args.len() {
         if args[i] == "--addr" && i + 1 < args.len() {
@@ -24,6 +27,7 @@ fn main() {
         }
     }
 
+    // bind first so a busy port is reported before any data is loaded
     let listener = match TcpListener::bind(&address) {
         Ok(listener) => listener,
         Err(error) => {
@@ -40,6 +44,7 @@ fn main() {
             run(listener, Arc::new(Mutex::new(storage)));
         }
         Some(path) => {
+            // load any data saved by a previous run
             let storage = match Storage::open(&path) {
                 Ok(storage) => storage,
                 Err(error) => {
