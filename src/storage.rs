@@ -1,3 +1,4 @@
+//In-memory key-value storage with optional expiration (TTL) and pluggable persistence
 //input sec(u64)
 //storage set needs Duration
 //and is stored as Instant
@@ -6,11 +7,13 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+// One stored value. If it has a TTL, the moment it expires.
 pub struct Entry {
     pub value: String,
     pub expire_at: Option<Instant>,
 }
 
+// Returns true once the expiry moment has been reached
 impl Entry {
     fn is_expired(&self) -> bool {
         match self.expire_at {
@@ -20,7 +23,9 @@ impl Entry {
     }
 }
 
+// a Storage loads its data at startup and saves it after each change.
 pub trait Persist {
+    //Returns the data to start with
     fn load(&mut self) -> io::Result<HashMap<String, Entry>>;
     fn save(&mut self, data: &HashMap<String, Entry>) -> io::Result<()>;
 }
@@ -37,6 +42,7 @@ impl Persist for NoPersist {
     }
 }
 
+//persistence to a plain text file
 pub struct FilePersist {
     path: String,
 }
@@ -50,12 +56,14 @@ impl FilePersist {
 }
 
 impl Persist for FilePersist {
+    //Reads the file into a map
     fn load(&mut self) -> io::Result<HashMap<String, Entry>> {
         let mut data = HashMap::new();
 
         let contents = match fs::read_to_string(&self.path) {
             Ok(contents) => contents,
             Err(error) => {
+                // for first run, no file yet is normal, so not an error
                 if error.kind() == ErrorKind::NotFound {
                     return Ok(data);
                 } else {
@@ -96,6 +104,7 @@ impl Persist for FilePersist {
         Ok(data)
     }
 
+    // Rewrites the whole file from data
     fn save(&mut self, data: &HashMap<String, Entry>) -> io::Result<()> {
         let mut contents = String::new();
 
@@ -110,6 +119,7 @@ impl Persist for FilePersist {
             contents.push_str(&format!("{key} {} {expiry}\n", entry.value));
         }
 
+        // Write to a temporary file, then rename it over the real one. The rename replaces the file in one step, so a crash mid-write leaves the old file intact instead of a half-written one.
         let temp_path = format!("{}.tmp", self.path);
         fs::write(&temp_path, contents)?;
         fs::rename(&temp_path, &self.path)?;
@@ -117,6 +127,7 @@ impl Persist for FilePersist {
     }
 }
 
+//Builds the error returned when a line in the data file can't be parsed
 fn bad_line_error(line: &str) -> io::Error {
     io::Error::new(
         ErrorKind::InvalidData,
@@ -124,6 +135,7 @@ fn bad_line_error(line: &str) -> io::Error {
     )
 }
 
+//Current wall-clock time in milliseconds since the Unix epoch (falls back to 0 if the system clock is set before 1970)
 fn current_unix_millis() -> u64 {
     match SystemTime::now().duration_since(UNIX_EPOCH) {
         Ok(duration) => duration.as_millis() as u64,
@@ -131,11 +143,13 @@ fn current_unix_millis() -> u64 {
     }
 }
 
+//Converts an Instant to Unix milliseconds by adding the time remaining until it to the current time
 fn instant_to_unix_millis(instant: Instant) -> u64 {
     let time_left = instant.saturating_duration_since(Instant::now());
     current_unix_millis() + time_left.as_millis() as u64
 }
 
+//Converts Unix milliseconds back to an Instant
 fn unix_millis_to_instant(unix_millis: u64) -> Option<Instant> {
     let now = current_unix_millis();
     if unix_millis <= now {
@@ -145,6 +159,7 @@ fn unix_millis_to_instant(unix_millis: u64) -> Option<Instant> {
     Some(Instant::now() + time_left)
 }
 
+//The key-value store
 pub struct Storage<P: Persist = NoPersist> {
     data: HashMap<String, Entry>,
     persist: P,
@@ -165,6 +180,7 @@ impl Default for Storage<NoPersist> {
     }
 }
 
+//Opens a file-backed store, loading any data already saved at path
 impl Storage<FilePersist> {
     pub fn open(path: &str) -> io::Result<Self> {
         let persist = FilePersist::new(path);
@@ -173,11 +189,14 @@ impl Storage<FilePersist> {
 }
 
 impl<P: Persist> Storage<P> {
+    //Creates a store using any Persist implementation
     pub fn with_persist(mut persist: P) -> io::Result<Self> {
         let data = persist.load()?;
         Ok(Storage { data, persist })
     }
 
+    //set, get, delete
+    
     pub fn set(&mut self, k: String, v: String, d: Option<Duration>) -> io::Result<()> {
         let mut expire_at = None;
         if let Some(duration) = d {
@@ -221,11 +240,13 @@ impl<P: Persist> Storage<P> {
     }
 }
 
+// Unit tests for in-memory storage, lazy expiration, and file-backed persistence.
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::thread;
 
+    // verifies that missing keys return None and stored keys can be retrieved.
     #[test]
     fn test_set_and_get() {
         let mut store = Storage::new();
@@ -237,6 +258,7 @@ mod tests {
         assert_eq!(store.get("name"), Some("CS199".to_string()));
     }
 
+    // Verifies that setting an existing key overwrites its previous value.
     #[test]
     fn test_overwrite_key() {
         let mut store = Storage::new();
@@ -245,6 +267,7 @@ mod tests {
         assert_eq!(store.get("k"), Some("v2".to_string()));
     }
 
+    // Verifies that deleting an existing key returns true and deleting a missing key returns false.
     #[test]
     fn test_del() {
         let mut store = Storage::new();
@@ -254,6 +277,7 @@ mod tests {
         assert!(!store.del("k").unwrap());
     }
 
+    // Verifies that a key with a TTL is readable before expiry and returns None after expiry.
     #[test]
     fn test_expiration() {
         let mut store = Storage::new();
@@ -269,6 +293,7 @@ mod tests {
         assert_eq!(store.get("temp"), None);
     }
 
+     // Verifies that overwriting a key without a TTL clears its previous expiration.
     #[test]
     fn test_overwrite_clears_expiration() {
         let mut store = Storage::new();
@@ -285,8 +310,6 @@ mod tests {
         assert_eq!(store.get("k"), Some("v2".to_string()));
     }
 
-    // new
-
     fn temp_file_path(name: &str) -> String {
         let path = std::env::temp_dir().join(format!(
             "mini_redis_storage_{}_{}.db",
@@ -295,7 +318,11 @@ mod tests {
         ));
         path.to_string_lossy().into_owned()
     }
+// --- File persistence tests ---
 
+    // Helper that creates a unique temporarry database path scoped to the current process.
+
+    // Verifies that SET and DEL mutations persist to disk and reload accurately.
     #[test]
     fn test_file_persist_save_and_reload() {
         let path = temp_file_path("save_reload");
@@ -315,6 +342,7 @@ mod tests {
         let _ = fs::remove_file(&path);
     }
 
+    // Verifies that expired keys are discarded on reload while unexpired keys remain valid.
     #[test]
     fn test_file_persist_expiration() {
         let path = temp_file_path("expiration");
@@ -347,6 +375,7 @@ mod tests {
         let _ = fs::remove_file(&path);
     }
 
+    // Verifies that opening a non-existent persistence file initializes an empty store.
     #[test]
     fn test_file_persist_missing_file_starts_empty() {
         let path = temp_file_path("missing");
@@ -356,6 +385,7 @@ mod tests {
         assert_eq!(store.get("anything"), None);
     }
 
+    // Verifies that loading a malformed persistence file returns an InvalidData IO error.
     #[test]
     fn test_file_persist_corrupted_file_returns_error() {
         let path = temp_file_path("corrupted");
