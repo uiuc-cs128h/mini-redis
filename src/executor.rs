@@ -1,10 +1,10 @@
+//! executor
+//! execute a `Command` on the storage and return a reply string
 use crate::command::{Command, parse_command};
 use crate::storage::{Persist, Storage};
 use std::time::Duration;
 
-//the input here is ParseCommand's output
-//alt storage accordingly
-//output string for users
+/// execute the `Command` and return a reply string
 pub fn execute<P: Persist>(cmd: Command, storage: &mut Storage<P>) -> String {
     match cmd {
         Command::Set { key, value, ex } => {
@@ -29,6 +29,7 @@ pub fn execute<P: Persist>(cmd: Command, storage: &mut Storage<P>) -> String {
     }
 }
 
+/// parse user input and execute it
 pub fn handle_line<P: Persist>(input: &str, storage: &mut Storage<P>) -> String {
     match parse_command(input.trim()) {
         Ok(cmd) => execute(cmd, storage),

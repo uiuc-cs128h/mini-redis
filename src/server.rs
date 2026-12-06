@@ -1,3 +1,4 @@
+//！ tcp server, each client gets its own thread and they all share one storage
 use crate::executor::handle_line;
 use crate::storage::{Persist, Storage};
 use std::io::{BufRead, BufReader, ErrorKind, Write};
