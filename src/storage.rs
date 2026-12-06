@@ -221,11 +221,13 @@ impl<P: Persist> Storage<P> {
     }
 }
 
+// Unit tests for in-memory storage, lazy expiration, and file-backed persistence.
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::thread;
 
+    // verifies that missing keys return None and stored keys can be retrieved.
     #[test]
     fn test_set_and_get() {
         let mut store = Storage::new();
@@ -237,6 +239,7 @@ mod tests {
         assert_eq!(store.get("name"), Some("CS199".to_string()));
     }
 
+    // Verifies that setting an existing key overwrites its previous value.
     #[test]
     fn test_overwrite_key() {
         let mut store = Storage::new();
@@ -245,6 +248,7 @@ mod tests {
         assert_eq!(store.get("k"), Some("v2".to_string()));
     }
 
+    // Verifies that deleting an existing key returns true and deleting a missing key returns false.
     #[test]
     fn test_del() {
         let mut store = Storage::new();
@@ -254,6 +258,7 @@ mod tests {
         assert!(!store.del("k").unwrap());
     }
 
+    // Verifies that a key with a TTL is readable before expiry and returns None after expiry.
     #[test]
     fn test_expiration() {
         let mut store = Storage::new();
@@ -269,6 +274,7 @@ mod tests {
         assert_eq!(store.get("temp"), None);
     }
 
+     // Verifies that overwriting a key without a TTL clears its previous expiration.
     #[test]
     fn test_overwrite_clears_expiration() {
         let mut store = Storage::new();
@@ -285,8 +291,6 @@ mod tests {
         assert_eq!(store.get("k"), Some("v2".to_string()));
     }
 
-    // new
-
     fn temp_file_path(name: &str) -> String {
         let path = std::env::temp_dir().join(format!(
             "mini_redis_storage_{}_{}.db",
@@ -295,7 +299,11 @@ mod tests {
         ));
         path.to_string_lossy().into_owned()
     }
+// --- File persistence tests ---
 
+    // Helper that creates a unique temporarry database path scoped to the current process.
+
+    // Verifies that SET and DEL mutations persist to disk and reload accurately.
     #[test]
     fn test_file_persist_save_and_reload() {
         let path = temp_file_path("save_reload");
@@ -315,6 +323,7 @@ mod tests {
         let _ = fs::remove_file(&path);
     }
 
+    // Verifies that expired keys are discarded on reload while unexpired keys remain valid.
     #[test]
     fn test_file_persist_expiration() {
         let path = temp_file_path("expiration");
@@ -347,6 +356,7 @@ mod tests {
         let _ = fs::remove_file(&path);
     }
 
+    // Verifies that opening a non-existent persistence file initializes an empty store.
     #[test]
     fn test_file_persist_missing_file_starts_empty() {
         let path = temp_file_path("missing");
@@ -356,6 +366,7 @@ mod tests {
         assert_eq!(store.get("anything"), None);
     }
 
+    // Verifies that loading a malformed persistence file returns an InvalidData IO error.
     #[test]
     fn test_file_persist_corrupted_file_returns_error() {
         let path = temp_file_path("corrupted");
