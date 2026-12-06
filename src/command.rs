@@ -35,6 +35,7 @@ pub enum ParseError {
 
 //implment display
 use std::fmt;
+//readable messages for parse errors
 impl fmt::Display for ParseError 
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result 
