@@ -1,3 +1,5 @@
+// Integration tests covering TCP server communication, concurrency, persistence, and the CLI client.
+
 use mini_redis::server::run;
 use mini_redis::storage::Storage;
 use std::fs;
@@ -8,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+// Spawns an in-memory server on an OS-assigned ephemeral port and returns its bound address.
 fn start_memory_server() -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
@@ -20,6 +23,7 @@ fn start_memory_server() -> SocketAddr {
     addr
 }
 
+// Connects to the server and returns separate writer and buffered reader handles for the socket.
 fn connect(addr: SocketAddr) -> (TcpStream, BufReader<TcpStream>) {
     let stream = TcpStream::connect(addr).unwrap();
     let writer = stream.try_clone().unwrap();
@@ -27,6 +31,7 @@ fn connect(addr: SocketAddr) -> (TcpStream, BufReader<TcpStream>) {
     (writer, reader)
 }
 
+// Sends a single line-delimited command and returns the trimmed server reply.
 fn send_cmd(writer: &mut TcpStream, reader: &mut BufReader<TcpStream>, cmd: &str) -> String {
     writeln!(writer, "{cmd}").unwrap();
     let mut reply = String::new();
@@ -34,6 +39,7 @@ fn send_cmd(writer: &mut TcpStream, reader: &mut BufReader<TcpStream>, cmd: &str
     reply.trim_end().to_string()
 }
 
+// Verifies basic SET, GET, DEL, and unknown-command responses over a single TCP connection.
 #[test]
 fn test_single_client_basic_commands() {
     let addr = start_memory_server();
@@ -50,6 +56,7 @@ fn test_single_client_basic_commands() {
     assert!(err.starts_with("(error)"));
 }
 
+// Verifies key expiration end-to-end over TCP.
 #[test]
 fn test_single_client_expiration() {
     let addr = start_memory_server();
@@ -65,6 +72,7 @@ fn test_single_client_expiration() {
     assert_eq!(send_cmd(&mut writer, &mut reader, "GET temp"), "(nil)");
 }
 
+// Verifies that mutations made by one client are immediately visible to another client.
 #[test]
 fn test_multiple_clients_share_data() {
     let addr = start_memory_server();
@@ -78,6 +86,7 @@ fn test_multiple_clients_share_data() {
     assert_eq!(send_cmd(&mut w1, &mut r1, "GET course"), "(nil)");
 }
 
+// Stress-tests multiple concurrent TCP clients performing interleaved SET, GET, and DEL operations.
 #[test]
 fn test_concurrent_clients() {
     let addr = start_memory_server();
@@ -110,6 +119,7 @@ fn test_concurrent_clients() {
     }
 }
 
+// Verifies that invalid UTF-8 input returns an error and client disconnects do not disrupt other clients.
 #[test]
 fn test_invalid_utf8_and_disconnect() {
     let addr = start_memory_server();
@@ -121,15 +131,17 @@ fn test_invalid_utf8_and_disconnect() {
         let mut reply = String::new();
         reader.read_line(&mut reply).unwrap();
         assert_eq!(reply.trim_end(), "(error) invalid UTF-8 in command");
-        // 此处离开作用域，模拟客户端断开连接
+        // Dropping the stream here simulates a client disconnect.
+
     }
 
-    // 其他客户端依然可以正常连接和使用
+    // Verify that a new client can still connect and issue commands normally.
     let (mut writer, mut reader) = connect(addr);
     assert_eq!(send_cmd(&mut writer, &mut reader, "SET alive yes"), "OK");
     assert_eq!(send_cmd(&mut writer, &mut reader, "GET alive"), "yes");
 }
 
+// Verifies that data written to a file-backed server survives a restart using the same backing file.
 #[test]
 fn test_server_with_file_persistence() {
     let path = std::env::temp_dir()
@@ -163,6 +175,7 @@ fn test_server_with_file_persistence() {
     let _ = fs::remove_file(&path);
 }
 
+// End-to-end test that spawns the compiled CLI client binary, pipes commands via stdin, and checks stdout.
 #[test]
 fn test_cli_client_basic() {
     let addr = start_memory_server();

@@ -36,6 +36,8 @@ pub fn handle_line<P: Persist>(input: &str, storage: &mut Storage<P>) -> String 
     }
 }
 
+// Unit tests for end-to-end command execution and formatted client responses.
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -45,6 +47,7 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
+    // Mock persistence layer that loads cleanly but always fails on save to test error propagation.
     struct FailingPersist;
 
     impl Persist for FailingPersist {
@@ -57,8 +60,9 @@ mod tests {
         }
     }
 
-    //test
+    // --- Basic command execution tests ---
 
+    // Verifies that repeated SET commands overwrite the stored value.
     #[test]
     fn overwrite_value() {
         let mut s = Storage::new();
@@ -67,6 +71,7 @@ mod tests {
         assert_eq!(handle_line("GET k", &mut s), "v2");
     }
 
+    // Verifies that GET returns "(nil)" after a key has been deleted.
     #[test]
     fn get_after_del_is_nil() {
         let mut s = Storage::new();
@@ -75,6 +80,7 @@ mod tests {
         assert_eq!(handle_line("GET k", &mut s), "(nil)");
     }
 
+    // Verifies that deleting one key does not affect other stored keys.
     #[test]
     fn keys_are_independent() {
         let mut s = Storage::new();
@@ -93,6 +99,7 @@ mod tests {
         assert_eq!(handle_line("dEl k", &mut s), "1");
     }
 
+    // Verifies that command names are matched case-insensitively.
     #[test]
     fn key_is_case_sensitive() {
         let mut s = Storage::new();
@@ -100,6 +107,7 @@ mod tests {
         assert_eq!(handle_line("GET name", &mut s), "(nil)");
     }
 
+    // Verifies that leading/trailing whitespace and newlines are handled cleanly.
     #[test]
     fn extra_whitespace_and_newline() {
         let mut s = Storage::new();
@@ -107,8 +115,9 @@ mod tests {
         assert_eq!(handle_line("GET k\n", &mut s), "v");
     }
 
-    // for expiration
+    // --- Expiration / TTL  tests ---
 
+    // Verifies that SET with EX succeeds and the value is immediately readable.
     #[test]
     fn set_with_ex_returns_ok_and_readable() {
         let mut s = Storage::new();
@@ -116,6 +125,7 @@ mod tests {
         assert_eq!(handle_line("GET k", &mut s), "v");
     }
 
+    // Verifies that GET returns "(nil)" once the key's TTL elapses.
     #[test]
     fn key_expires() {
         let mut s = Storage::new();
@@ -124,6 +134,7 @@ mod tests {
         assert_eq!(handle_line("GET k", &mut s), "(nil)");
     }
 
+    // Verifies that DEL on an already-expired key reports 0 deletions.
     #[test]
     fn del_expired_key_returns_0() {
         let mut s = Storage::new();
@@ -132,6 +143,7 @@ mod tests {
         assert_eq!(handle_line("DEL k", &mut s), "0");
     }
 
+    // Verifies that overwriting a key without EX removes its existing TTL.
     #[test]
     fn overwrite_without_ex_clears_ttl() {
         let mut s = Storage::new();
@@ -141,8 +153,9 @@ mod tests {
         assert_eq!(handle_line("GET k", &mut s), "v2");
     }
 
-    // error
+// --- Error handling tests ---
 
+    // Verifies that empty or whitespace-only inputs return an empty command error.
     #[test]
     fn empty_command() {
         let mut s = Storage::new();
@@ -150,6 +163,7 @@ mod tests {
         assert_eq!(handle_line("   \n", &mut s), "(error) empty command");
     }
 
+    // Verifies that unrecognized commands produce a formatted error message.
     #[test]
     fn unknown_command() {
         let mut s = Storage::new();
@@ -158,6 +172,7 @@ mod tests {
         assert!(reply.contains("unknown command"));
     }
 
+    // Verifies error formatting when commands receive an invalid argument count.
     #[test]
     fn wrong_number_of_args() {
         let mut s = Storage::new();
@@ -169,6 +184,8 @@ mod tests {
             );
         }
     }
+
+    // Verifies error formatting for zero, negative, or non-numeric EX values.
 
     #[test]
     fn invalid_ex_values() {
@@ -182,6 +199,7 @@ mod tests {
         }
     }
 
+    // Verifies that invalid SET options return a syntax errror.
     #[test]
     fn syntax_error_on_bad_option() {
         let mut s = Storage::new();
@@ -189,6 +207,7 @@ mod tests {
         assert!(reply.contains("syntax error"));
     }
 
+    // Verifies that a failed command leaves existing storage state unchanged.
     #[test]
     fn error_does_not_change_storage() {
         let mut s = Storage::new();
@@ -197,6 +216,7 @@ mod tests {
         assert_eq!(handle_line("GET k", &mut s), "v");
     }
 
+    // Verifies that persistence write failures during SET and DEL are surfaced as errors.
     #[test]
     fn persist_save_failure_returns_error() {
         let mut s = Storage::with_persist(FailingPersist).unwrap();

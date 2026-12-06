@@ -86,10 +86,13 @@ pub fn parse_command(input: &str) -> Result<Command, ParseError> {
     }
 }
 
+
+// Unit tests for command parsing and error handling.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    // Verifies basic SET parsing, including case-insensitivity and extra whitespace.
     #[test]
     fn test_parse_set_basic() {
         assert_eq!(
@@ -101,6 +104,8 @@ mod tests {
             Ok(Command::Set {key: "key1".to_string(), value: "val1".to_string(), ex: None,})
         );
     }
+
+    // Verifies SET parsing with the optional EX expiration flag in different cases.
 
     #[test]
     fn test_parse_set_with_ex() {
@@ -114,6 +119,7 @@ mod tests {
         );
     }
 
+    // Verifies basic GET and DEL command parsing.
     #[test]
     fn test_parse_get_and_del() {
         assert_eq!(
@@ -126,6 +132,7 @@ mod tests {
         );
     }
 
+    // Ensures empty / whitespace-only inputs and unrecognized commands return the expected errors.
     #[test]
     fn test_parse_empty_and_unknown() {
         assert_eq!(parse_command(""), Err(ParseError::EmptyCommand));
@@ -136,6 +143,7 @@ mod tests {
         );
     }
 
+    // Ensures commands with too few or too many argument return WrongArgs.
     #[test]
     fn test_parse_wrong_args() {
         assert_eq!(parse_command("SET"), Err(ParseError::WrongArgs("SET")));
@@ -146,7 +154,8 @@ mod tests {
         assert_eq!(parse_command("GET"), Err(ParseError::WrongArgs("GET")));
         assert_eq!(parse_command("GET k1 k2"), Err(ParseError::WrongArgs("GET")));  
     }
-
+    
+    // Ensures invalid SET options return SyntaxError and non-positive/non-numeric TTLs return InvalidEx.
     #[test]
     fn test_parse_syntax_and_invalid_ex() {
         assert_eq!(
